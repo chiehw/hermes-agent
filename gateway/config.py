@@ -741,6 +741,8 @@ def load_gateway_config() -> GatewayConfig:
                     if isinstance(allowed, list):
                         allowed = ",".join(str(v) for v in allowed)
                     os.environ["DINGTALK_ALLOWED_USERS"] = str(allowed)
+                if "allow_dm" in dingtalk_cfg and not os.getenv("DINGTALK_ALLOW_DM"):
+                    os.environ["DINGTALK_ALLOW_DM"] = str(dingtalk_cfg["allow_dm"]).lower()
 
             # Matrix settings → env vars (env vars take precedence)
             matrix_cfg = yaml_cfg.get("matrix", {})

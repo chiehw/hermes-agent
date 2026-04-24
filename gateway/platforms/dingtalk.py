@@ -353,6 +353,19 @@ class DingTalkAdapter(BasePlatformAdapter):
             return bool(configured)
         return os.getenv("DINGTALK_REQUIRE_MENTION", "false").lower() in ("true", "1", "yes", "on")
 
+    def _dingtalk_allow_dm(self) -> bool:
+        """Return whether private/direct messages should be processed.
+
+        Defaults to True (backward-compatible). Set DINGTALK_ALLOW_DM=false
+        or ``allow_dm: false`` in config.yaml to silently drop all DMs.
+        """
+        configured = self.config.extra.get("allow_dm") if self.config.extra else None
+        if configured is not None:
+            if isinstance(configured, str):
+                return configured.lower() in ("true", "1", "yes", "on")
+            return bool(configured)
+        return os.getenv("DINGTALK_ALLOW_DM", "true").lower() in ("true", "1", "yes", "on")
+
     def _dingtalk_free_response_chats(self) -> Set[str]:
         raw = self.config.extra.get("free_response_chats")
         if raw is None:
@@ -437,15 +450,15 @@ class DingTalkAdapter(BasePlatformAdapter):
     def _should_process_message(self, message: "ChatbotMessage", text: str, is_group: bool, chat_id: str) -> bool:
         """Apply DingTalk group trigger rules.
 
-        DMs remain unrestricted (subject to ``allowed_users`` which is enforced
-        earlier). Group messages are accepted when:
+        DMs are gated by ``allow_dm`` (default True). Group messages are
+        accepted when:
         - the chat is explicitly allowlisted in ``free_response_chats``
         - ``require_mention`` is disabled
         - the bot is @mentioned (``is_in_at_list``)
         - the text matches a configured regex wake-word pattern
         """
         if not is_group:
-            return True
+            return self._dingtalk_allow_dm()
         if chat_id and chat_id in self._dingtalk_free_response_chats():
             return True
         if not self._dingtalk_require_mention():
@@ -548,6 +561,21 @@ class DingTalkAdapter(BasePlatformAdapter):
                 "[%s] Dropping message from non-allowlisted user staff_id=%s sender_id=%s",
                 self.name, sender_staff_id, sender_id,
             )
+            return
+
+        # DM gate: when allow_dm is disabled, reply with a hint and drop.
+        if not is_group and not self._dingtalk_allow_dm():
+            session_webhook = getattr(message, "session_webhook", None) or ""
+            if session_webhook and self._http_client and _DINGTALK_WEBHOOK_RE.match(session_webhook):
+                try:
+                    await self._http_client.post(
+                        session_webhook,
+                        json={"msgtype": "text", "text": {"content": "抱歉，该机器人不支持私聊，请在群聊中 @机器人 使用。"}},
+                        timeout=10.0,
+                    )
+                except Exception:
+                    pass
+            logger.debug("[%s] DM blocked for sender_id=%s", self.name, sender_id)
             return
 
         # Group mention/pattern gate.  DMs pass through unconditionally.
