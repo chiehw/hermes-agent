@@ -894,16 +894,17 @@ class AIAgent:
         # providers have exceptions (for example Copilot's gpt-5-mini still
         # uses chat completions). Also auto-upgrade for direct OpenAI URLs
         # (api.openai.com) since all newer tool-calling models prefer
-        # Responses there. ACP runtimes are excluded: CopilotACPClient
-        # handles its own routing and does not implement the Responses API
-        # surface.
+        # Responses there. ACP runtimes are excluded: CopilotACPClient and
+        # CursorACPClient handle their own routing and do not implement the
+        # Responses API surface.
         # When api_mode was explicitly provided, respect it — the user
         # knows what their endpoint supports (#10473).
         if (
             api_mode is None
             and self.api_mode == "chat_completions"
-            and self.provider != "copilot-acp"
+            and self.provider not in ("copilot-acp", "cursor-acp")
             and not str(self.base_url or "").lower().startswith("acp://copilot")
+            and not str(self.base_url or "").lower().startswith("acp://cursor")
             and not str(self.base_url or "").lower().startswith("acp+tcp://")
             and (
                 self._is_direct_openai_url()
@@ -1171,6 +1172,9 @@ class AIAgent:
                 if _provider_timeout is not None:
                     client_kwargs["timeout"] = _provider_timeout
                 if self.provider == "copilot-acp":
+                    client_kwargs["command"] = self.acp_command
+                    client_kwargs["args"] = self.acp_args
+                if self.provider == "cursor-acp":
                     client_kwargs["command"] = self.acp_command
                     client_kwargs["args"] = self.acp_args
                 effective_base = base_url
@@ -4508,6 +4512,17 @@ class AIAgent:
             client = CopilotACPClient(**client_kwargs)
             logger.info(
                 "Copilot ACP client created (%s, shared=%s) %s",
+                reason,
+                shared,
+                self._client_log_context(),
+            )
+            return client
+        if self.provider == "cursor-acp" or str(client_kwargs.get("base_url", "")).startswith("acp://cursor"):
+            from agent.cursor_acp_client import CursorACPClient
+
+            client = CursorACPClient(**client_kwargs)
+            logger.info(
+                "Cursor ACP client created (%s, shared=%s) %s",
                 reason,
                 shared,
                 self._client_log_context(),
